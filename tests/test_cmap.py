@@ -1,4 +1,5 @@
 import platform
+from contextlib import suppress
 from unittest.mock import patch
 
 import numpy as np
@@ -141,7 +142,8 @@ def test_cmap_combo_colormaps_from_colors(qtbot):
     combo.addColormap(("red", "blue"))
     combo.addColormap(("red", "green"))
     combo.addColormap(("red", "blue"))  # (a duplicate)
-    assert combo.count() == 2
+    combo.addColormap(("red", "green", "blue"))  # (more colors)
+    assert combo.count() == 3
     combo.setCurrentColormap(("red", "green"))
     assert combo.currentIndex() == 1
 
@@ -153,6 +155,9 @@ def test_cmap_combo_set_item_delegate(qtbot):
     delegate = QColormapItemDelegate(fractional_colormap_width=0.33)
     combo.setItemDelegate(delegate)
     assert combo.view().itemDelegate() is delegate
+    assert combo.completer().popup().itemDelegate() is delegate
+    with suppress(TypeError):  # (Qt refuses `None`: PySide6 raises, others warn)
+        combo.setItemDelegate(None)
     assert combo.completer().popup().itemDelegate() is delegate
 
 
@@ -253,3 +258,18 @@ def test_cmap_line_edit(qtbot, qapp):
     assert wdg.colormap() is None
     qapp.processEvents()
     qtbot.wait(10)  # force the paintEvent
+
+
+def test_cmap_line_edit_is_modified_when_editing_finished(qtbot):
+    """`isModified()` still says whether the user edited it, for the app's slots."""
+    wdg = QColormapLineEdit()
+    qtbot.addWidget(wdg)
+    with qtbot.waitActive(wdg):
+        wdg.show()
+        wdg.activateWindow()
+    wdg.setFocus()
+    seen = []
+    wdg.editingFinished.connect(lambda: seen.append(wdg.isModified()))
+    qtbot.keyClicks(wdg, "magma")
+    qtbot.keyClick(wdg, Qt.Key.Key_Return)
+    assert seen == [True]

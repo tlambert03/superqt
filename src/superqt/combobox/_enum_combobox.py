@@ -63,7 +63,7 @@ class QEnumComboBox(QComboBox):
         if enum is None:
             return
         self._enum_class = enum
-        self._allow_none = allow_none
+        self._allow_none = bool(allow_none)
         if allow_none:
             super().addItem(NONE_STRING)
         names_ = self._get_enum_member_list(enum)

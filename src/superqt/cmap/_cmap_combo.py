@@ -47,7 +47,8 @@ def _same_colormap(a: Colormap, b: Colormap) -> bool:
 
     (Colormaps made from a list of colors are all named "custom colormap".)
     """
-    return a.name == b.name and a == b
+    # (`==` raises if they have different numbers of colors)
+    return a.name == b.name and len(a.color_stops) == len(b.color_stops) and a == b
 
 
 class QColormapComboBox(QComboBox):
@@ -178,7 +179,7 @@ class QColormapComboBox(QComboBox):
         if (completer := getattr(self, "_completer", None)) and (
             popup := completer.popup()
         ):
-            popup.setItemDelegate(delegate)
+            popup.setItemDelegate(self.itemDelegate())  # (Qt may refuse `delegate`)
 
     def itemColormap(self, index: int) -> Colormap | None:
         """Returns the color of the item at the given index."""

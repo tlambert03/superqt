@@ -81,6 +81,9 @@ class QColormapLineEdit(QLineEdit):
 
         self._cmap: Colormap | None = None  # current colormap
         self.textChanged.connect(self.setColormap)
+        # whether the user typed since the last `editingFinished` (see `_is_typing`)
+        self._edited = False
+        self.textEdited.connect(self._on_text_edited)
         self.editingFinished.connect(self._on_editing_finished)
 
         self._lastValidColormap: Colormap | None = None
@@ -144,13 +147,17 @@ class QColormapLineEdit(QLineEdit):
         self._cmap = try_cast_colormap(cmap)
         self.update()
 
+    def _on_text_edited(self) -> None:
+        self._edited = True
+
     def _on_editing_finished(self) -> None:
-        self.setModified(False)  # (see `_is_typing`)
+        self._edited = False
         self.update()
 
     def _is_typing(self) -> bool:
         """Whether the user is typing (and the line edit shows the text as usual)."""
-        return self.hasFocus() and self.isModified()
+        # (`isModified()` is False after `setText`)
+        return self.hasFocus() and self.isModified() and self._edited
 
     def _cmap_is_full_width(self):
         return self._colormap_fraction >= 0.75

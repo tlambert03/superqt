@@ -15,7 +15,15 @@ from qtpy.QtGui import (
     QPainter,
     QPalette,
 )
-from qtpy.QtWidgets import QProxyStyle, QSlider, QStyle, QStyleFactory, QWidget
+from qtpy.QtWidgets import (
+    QLineEdit,
+    QProxyStyle,
+    QSlider,
+    QStyle,
+    QStyleFactory,
+    QVBoxLayout,
+    QWidget,
+)
 
 from superqt import QLabeledDoubleRangeSlider, QLabeledRangeSlider, QRangeSlider
 from superqt.sliders._generic_range_slider import (
@@ -392,6 +400,56 @@ def _after_last_handle(slider: QRangeSlider) -> list[QColor]:
         start = max(r.bottom() for r in handles) + 1
         points = [(groove.center().x(), y) for y in range(start, slider.height())]
     return [image.pixelColor(round(x * ratio), round(y * ratio)) for x, y in points]
+
+
+@pytest.mark.parametrize("orientation", [H, V])
+def test_bar_with_keyboard_focus(qtbot: QtBot, orientation: Qt.Orientation) -> None:
+    """The bar is the same with keyboard focus (with which styles may draw more)."""
+    widget = QWidget()
+    qtbot.addWidget(widget)
+    slider = QRangeSlider(orientation)
+    style = QStyleFactory.create("Windows")  # (its focus rect: with the handles)
+    slider.setStyle(style)
+    slider.setValue((30, 70))
+    other = QLineEdit()
+    layout = QVBoxLayout(widget)
+    layout.addWidget(slider)
+    layout.addWidget(other)
+    widget.resize(250, 100) if orientation == H else widget.resize(100, 250)
+    with qtbot.waitActive(widget):
+        widget.show()
+        widget.activateWindow()
+    other.setFocus()
+    color = _bar_center(slider)
+    # (a key press: the style draws the focus rect after the keyboard moved focus)
+    qtbot.keyClick(other, Qt.Key.Key_Tab, Qt.KeyboardModifier.ShiftModifier)
+    assert slider.hasFocus()
+    assert _bar_center(slider) == color
+
+
+@pytest.mark.parametrize("orientation", [H, V])
+def test_bar_with_style_sheet_add_page(
+    qtbot: QtBot, orientation: Qt.Orientation
+) -> None:
+    """A style sheet's add-page (e.g. the mac patch's, if vertical) isn't the bar."""
+    slider = QRangeSlider(orientation)
+    qtbot.addWidget(slider)
+    slider.setStyleSheet(
+        "QSlider::groove { background: #dfdfdf; border: 1px solid #dbdbdb; }"
+        "QSlider::add-page { background: #0981fe; }"
+    )
+    slider.resize(200, 30) if orientation == H else slider.resize(30, 200)
+    slider.setValue((30, 70))
+    assert _bar_visible(slider)
+
+
+def test_no_handles_with_hidden_bar(qtbot: QtBot) -> None:
+    """A slider without handles (and so without a bar) paints."""
+    slider = QRangeSlider(H)
+    qtbot.addWidget(slider)
+    slider.hideBar()
+    slider.setValue(())
+    slider.grab()  # (paints it: pytest-qt fails the test on any exception)
 
 
 def _bar_center(slider: QRangeSlider) -> QColor:

@@ -230,7 +230,7 @@ class CodeSyntaxHighlight(QSyntaxHighlighter):
             parent = doc
 
         super().__init__(parent)
-        self.lexer = _get_lexer(lang)
+        self.setLanguage(lang)
         self.setTheme(theme)
 
     def setTheme(self, theme: KnownStyle | str) -> None:
@@ -254,8 +254,12 @@ class CodeSyntaxHighlight(QSyntaxHighlighter):
         This should be a string that Pygments recognizes, e.g. 'python', 'pytb', 'cpp',
         'java', etc.
         """
+        old_lexer = getattr(self, "lexer", None)  # (None in `__init__`)
         self.lexer = _get_lexer(lang)
-        self.rehighlight()
+        # (only if it changed: rehighlighting emits the document's `textChanged`; and
+        # not in `__init__`, where `setTheme` rehighlights)
+        if old_lexer is not None and type(self.lexer) is not type(old_lexer):
+            self.rehighlight()
 
     @property
     def background_color(self) -> str:

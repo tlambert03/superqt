@@ -381,7 +381,13 @@ class _GenericRangeSlider(_GenericSlider):
         fills = _crop(filled, middle) != _crop(groove, middle)
         if not fills:  # (up to 6.12.0, style sheets only draw pages with a handle)
             handled = self._grooveImage(bar, bar.maximum, ratio, handle=True)
-            if _crop(handled, middle) != _crop(groove, middle):
+            # (compared without focus, with which some styles draw more with a
+            # handle: e.g. the "Windows" style's focus rect)
+            unfocused = QStyleOptionSlider(bar)
+            unfocused.state = unfocused.state & ~QStyle.StateFlag.State_HasFocus
+            with_handle = self._grooveImage(unfocused, bar.maximum, ratio, handle=True)
+            empty = self._grooveImage(unfocused, bar.minimum, ratio)
+            if _crop(with_handle, middle) != _crop(empty, middle):
                 # (with one at the maximum, which isn't part of the bar)
                 filled, drawn, fills = handled, end, True
         pages = self._pagesWithHandles(opt, ratio)
@@ -452,18 +458,19 @@ class _GenericRangeSlider(_GenericSlider):
         parts = self._partsFor(opt, _ratio(painter))
         horizontal = opt.orientation == Qt.Orientation.Horizontal
         span, inner = QRect(), QRect()
-        ends = [self._handleRect(i, opt).center() for i in (0, -1)]
-        start, stop = sorted(p.x() if horizontal else p.y() for p in ends)
-        if self._should_draw_bar and start < stop:
-            span = QRect(self.rect())  # (the part between the outer handles)
-            if horizontal:
-                span.setLeft(start)
-                span.setRight(stop)
-            else:
-                span.setTop(start)
-                span.setBottom(stop)
-            # (any handle drawn with the filled groove isn't part of the bar)
-            inner = _apart(span, parts.drawn, horizontal)
+        if self._should_draw_bar:  # (only then: there may be no handles)
+            ends = [self._handleRect(i, opt).center() for i in (0, -1)]
+            start, stop = sorted(p.x() if horizontal else p.y() for p in ends)
+            if start < stop:
+                span = QRect(self.rect())  # (the part between the outer handles)
+                if horizontal:
+                    span.setLeft(start)
+                    span.setRight(stop)
+                else:
+                    span.setTop(start)
+                    span.setBottom(stop)
+                # (any handle drawn with the filled groove isn't part of the bar)
+                inner = _apart(span, parts.drawn, horizontal)
         brush = self._barBrush(opt)
         if inner.isEmpty() or brush is not None or not parts.fills:
             painter.drawImage(0, 0, parts.groove)
@@ -648,9 +655,9 @@ class _GenericRangeSlider(_GenericSlider):
         pidx = self._pressedIndex if self._pressedControl == SC_HANDLE else -1
         hidx = self._hoverIndex if self._hoverControl == SC_HANDLE else -1
         positions = self._optSliderPositions
-        # (the handle at the left, or top)
+        # (the handle at the left, or top: if there are any)
         first = (max if opt.upsideDown else min)(
-            range(len(positions)), key=positions.__getitem__
+            range(len(positions)), key=positions.__getitem__, default=None
         )
         pages = self._partsFor(opt, _ratio(painter)).pages
         for idx, pos in enumerate(positions):

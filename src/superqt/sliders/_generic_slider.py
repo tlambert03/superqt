@@ -20,8 +20,12 @@ scalar (with one handle per item), and it forms the basis of
 QRangeSlider.
 """
 
+from __future__ import annotations
+
+import math
 import os
 import platform
+from enum import IntEnum
 from typing import Any, TypeVar
 
 from qtpy import QT_VERSION, QtGui
@@ -59,6 +63,14 @@ USE_MAC_SLIDER_PATCH = (
 )
 
 
+class Scale(IntEnum):
+    """How slider values map to handle position (see `setScale`)."""
+
+    Linear = 0
+    Log = 1
+    Power = 2
+
+
 class _GenericSlider(QSlider):
     fvalueChanged = Signal(float)
     fsliderMoved = Signal(float)
@@ -81,6 +93,8 @@ class _GenericSlider(QSlider):
         self._hoverControl = SC_NONE
         self._hoverRect = QRect()
         self._clickOffset = 0.0
+        self._scale = Scale.Linear
+        self._scale_param: float | None = None
 
         # for keyboard nav
         self._repeatMultiplier = 1  # TODO
@@ -108,6 +122,37 @@ class _GenericSlider(QSlider):
         see [FAQ](../faq.md#sliders-not-dragging-properly-on-macos-12) for more details.
         """
         self.setStyleSheet(MONTEREY_SLIDER_STYLES_FIX)
+
+    Scale = Scale
+
+    def scale(self) -> Scale:
+        """Return how values map to handle position (see `setScale`)."""
+        return self._scale
+
+    def setScale(self, scale: Scale, param: float | None = None) -> None:
+        """Set how values map to handle position.
+
+        Values set from code are kept exact, and signals emit values.
+        `singleStep`, `pageStep` and `tickInterval` keep measuring handle travel,
+        as on a linear slider with the same range.
+
+        Parameters
+        ----------
+        scale : Scale
+            `Scale.Linear` (default); `Scale.Log`, where each decade gets equal
+            travel; or `Scale.Power`, where value is proportional to
+            `position ** param`.  Both non-linear scales are symmetric about zero,
+            giving fine control near 0.
+        param : float, optional
+            For `Scale.Power`, the exponent (default 2).  For `Scale.Log`, the
+            magnitude below which values are spaced linearly, which lets the range
+            include 0.  By default, the scale is purely logarithmic if
+            `minimum() > 0`, otherwise this is `1e-4 * max(|minimum|, |maximum|)`.
+        """
+        if param is not None and param <= 0:
+            raise ValueError(f"param must be positive, got {param!r}")
+        self._scale, self._scale_param = Scale(scale), param
+        self.update()
 
     # ###############  QtOverrides  #######################
 
@@ -247,7 +292,7 @@ class _GenericSlider(QSlider):
                 sr = self.style().subControlRect(CC_SLIDER, opt, SC_HANDLE, self)
                 offset = sr.center() - sr.topLeft()
                 new_pos = self._pixelPosToRangeValue(self._pick(pos - offset))
-                self.setSliderPosition(new_pos)
+                self.setSliderPosition(self._from_lin(new_pos))
                 self.triggerAction(QSlider.SliderAction.SliderMove)
                 self.setRepeatAction(QSlider.SliderAction.SliderNoAction)
 
@@ -270,7 +315,7 @@ class _GenericSlider(QSlider):
         ev.accept()
         pos = self._pick(_event_position(ev))
         newPosition = self._pixelPosToRangeValue(pos - self._clickOffset)
-        self.setSliderPosition(newPosition)
+        self.setSliderPosition(self._from_lin(newPosition))
 
     def mouseReleaseEvent(self, ev: QtGui.QMouseEvent) -> None:
         if self._pressedControl == SC_NONE or ev.buttons():
@@ -341,8 +386,45 @@ class _GenericSlider(QSlider):
         return self._type_cast(max(self._minimum, min(self._maximum, value)))
 
     def _fixStyleOption(self, option):
-        option.sliderPosition = self._to_qinteger_space(self._position - self._minimum)
-        option.sliderValue = self._to_qinteger_space(self._value - self._minimum)
+        pos, val = self._to_lin(self._position), self._to_lin(self._value)
+        option.sliderPosition = self._to_qinteger_space(pos - self._minimum)
+        option.sliderValue = self._to_qinteger_space(val - self._minimum)
+
+    def _transform(self, v: float, inverse: bool = False) -> float:
+        """Map value to (or from) the space in which the handle moves linearly."""
+        if self._scale == Scale.Power:
+            k = self._scale_param or 2.0
+            return math.copysign(abs(v) ** (k if inverse else 1 / k), v)
+        c = self._scale_param
+        if c is None:
+            lo, hi = self._minimum, self._maximum
+            c = 0 if lo > 0 else 1e-4 * max(abs(lo), abs(hi))
+        if not c:
+            return math.exp(v) if inverse else math.log(v)
+        if inverse:
+            return math.copysign(c * math.expm1(abs(v)), v)
+        return math.copysign(math.log1p(abs(v) / c), v)
+
+    def _to_lin(self, value: float) -> float:
+        """Map value to the position it would have on a linear slider."""
+        lo, hi = self._minimum, self._maximum
+        if self._scale == Scale.Linear or lo == hi:
+            return value
+        f0, f1 = self._transform(lo), self._transform(hi)
+        fv = self._transform(min(max(value, lo), hi))
+        return lo + (hi - lo) * (fv - f0) / (f1 - f0)
+
+    def _from_lin(self, pos: float) -> float:
+        """Inverse of `_to_lin`. Endpoints map exactly to minimum/maximum."""
+        lo, hi = self._minimum, self._maximum
+        if self._scale == Scale.Linear or lo == hi:
+            return pos
+        if pos <= lo:
+            return lo
+        if pos >= hi:
+            return hi
+        f0, f1 = self._transform(lo), self._transform(hi)
+        return self._transform(f0 + (f1 - f0) * (pos - lo) / (hi - lo), inverse=True)
 
     def _to_qinteger_space(self, val, _max=None):
         """Converts a value to the internal integer space."""
@@ -425,6 +507,7 @@ class _GenericSlider(QSlider):
 
     # from QSliderPrivate.pixelPosToRangeValue
     def _pixelPosToRangeValue(self, pos: int) -> float:
+        """Return the linear-equivalent position (see `_to_lin`) under pixel `pos`."""
         opt = self._styleOption
 
         gr = self.style().subControlRect(CC_SLIDER, opt, SC_GROOVE, self)
@@ -512,7 +595,7 @@ class _GenericSlider(QSlider):
         return self._singleStep * self._repeatMultiplier
 
     def _overflowSafeAdd(self, add: float) -> float:
-        newValue = self._value + add
+        newValue = self._from_lin(self._to_lin(self._value) + add)
         if add > 0 and newValue < self._value:
             newValue = self._maximum
         elif add < 0 and newValue > self._value:

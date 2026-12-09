@@ -220,14 +220,20 @@ class _GenericRangeSlider(_GenericSlider):
         return self._type_cast(pos)
 
     def _neighbor_bound(self, val, index):
-        # make sure we don't go lower than any preceding index:
+        # keep handles at least singleStep apart (in linear-equivalent space)
         min_dist = self.singleStep()
         _lst = self._position
+        lin = self._to_lin(val)
+        # make sure we don't go lower than any preceding index:
         if index > 0:
-            val = max(_lst[index - 1] + min_dist, val)
+            lo = self._to_lin(_lst[index - 1]) + min_dist
+            if lin < lo:
+                val, lin = self._from_lin(lo), lo
         # make sure we don't go higher than any following index:
-        if index < (len(_lst) - 1):
-            val = min(_lst[index + 1] - min_dist, val)
+        if index < len(_lst) - 1:
+            hi = self._to_lin(_lst[index + 1]) - min_dist
+            if lin > hi:
+                val = self._from_lin(hi)
         return val
 
     def _getBarColor(self):
@@ -242,20 +248,25 @@ class _GenericRangeSlider(_GenericSlider):
     def _offsetAllPositions(self, offset: float, ref=None) -> None:
         if ref is None:
             ref = self._position
+        ref = [self._to_lin(i) for i in ref]
         if self._bar_is_rigid:
             # NOTE: This assumes monotonically increasing slider positions
             if offset > 0 and ref[-1] + offset > self.maximum():
                 offset = self.maximum() - ref[-1]
             elif ref[0] + offset < self.minimum():
                 offset = self.minimum() - ref[0]
-        self.setSliderPosition([i + offset for i in ref], reversed=offset > 0)
+        new = [self._from_lin(i + offset) for i in ref]
+        self.setSliderPosition(new, reversed=offset > 0)
 
     def _fixStyleOption(self, option):
         pass
 
     @property
     def _optSliderPositions(self):
-        return [self._to_qinteger_space(p - self._minimum) for p in self._position]
+        return [
+            self._to_qinteger_space(self._to_lin(p) - self._minimum)
+            for p in self._position
+        ]
 
     # SubControl Positions
 
@@ -351,13 +362,14 @@ class _GenericRangeSlider(_GenericSlider):
                 return (SC_HANDLE, i)
 
         click_pos = self._pixelPosToRangeValue(self._pick(pos))
-        for i, p in enumerate(self._position):
+        lin = [self._to_lin(p) for p in self._position]
+        for i, p in enumerate(lin):
             if p > click_pos:
                 if i > 0:
                     # the click was in an internal segment
                     if self._bar_moves_all:
                         return (SC_BAR, i)
-                    avg = (self._position[i - 1] + self._position[i]) / 2
+                    avg = (lin[i - 1] + lin[i]) / 2
                     return (SC_HANDLE, i - 1 if click_pos < avg else i)
                 # the click was below the minimum slider
                 return (SC_HANDLE, 0)
@@ -380,8 +392,10 @@ class _GenericRangeSlider(_GenericSlider):
         if ref is None:
             ref = self._position
         # if self._bar_is_rigid:  # TODO
+        ref = [self._to_lin(i) for i in ref]
 
         if shrink:
             gain = 1 / gain
         center = abs(ref[-1] + ref[0]) / 2
-        self.setSliderPosition([((i - center) * gain) + center for i in ref])
+        new = [self._from_lin(((i - center) * gain) + center) for i in ref]
+        self.setSliderPosition(new)

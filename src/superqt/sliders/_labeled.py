@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from enum import IntEnum, IntFlag, auto
 from functools import partial
 from typing import TYPE_CHECKING, Any, overload
@@ -21,6 +22,7 @@ from qtpy.QtWidgets import (
 
 from superqt.utils import signals_blocked
 
+from ._generic_slider import Scale
 from ._sliders import QDoubleRangeSlider, QDoubleSlider, QRangeSlider
 
 if TYPE_CHECKING:
@@ -346,6 +348,14 @@ class QLabeledDoubleSlider(QLabeledSlider):
     def setDecimals(self, prec: int) -> None:
         self._label.setDecimals(prec)
 
+    def setScale(self, scale: Scale, param: float | None = None) -> None:
+        """Set how values map to handle position (see `QDoubleSlider.setScale`)."""
+        self._slider.setScale(scale, param)
+        self._label._update_size()
+        self._label.updateText()
+
+    Scale = Scale
+
 
 class QLabeledRangeSlider(_SliderProxy, QAbstractSlider):
     valuesChanged = Signal(tuple)
@@ -494,6 +504,14 @@ class QLabeledRangeSlider(_SliderProxy, QAbstractSlider):
         self._slider.setInvertedAppearance(a0)
         self.setOrientation(self._slider.orientation())
 
+    def setScale(self, scale: Scale, param: float | None = None) -> None:
+        """Set how values map to handle position (see `QRangeSlider.setScale`)."""
+        self._slider.setScale(scale, param)
+        for lbl in (self._min_label, self._max_label, *self._handle_labels):
+            lbl._update_size()
+            lbl.updateText()
+        self._reposition_labels()
+
     def resizeEvent(self, a0: Any) -> None:
         super().resizeEvent(a0)
         self._reposition_labels()
@@ -501,6 +519,7 @@ class QLabeledRangeSlider(_SliderProxy, QAbstractSlider):
     # putting this after methods above for the sake of mypy
     LabelPosition = LabelPosition
     EdgeLabelMode = EdgeLabelMode
+    Scale = Scale
 
     def _getBarColor(self) -> QtGui.QBrush:
         return self._slider._style.brush(self._slider._styleOption)
@@ -693,7 +712,8 @@ class SliderLabel(QLineEdit):
 
     def _editing_finished(self):
         self._silent_clear_focus()
-        self.setValue(float(self.text()))
+        if self.isModified():  # don't round-trip the (rounded) display text
+            self.setValue(float(self.text()))
         if self._callback:
             self._callback(self.value())
 
@@ -763,7 +783,12 @@ class SliderLabel(QLineEdit):
                 mantissa = mantissa.rstrip("0").rstrip(".")
                 text = f"{mantissa}e{exponent}"
             else:
-                text = f"{val:.{self._decimals}f}"
+                decimals = self._decimals
+                if val and self._is_nonlinear():
+                    # show at least `decimals` significant digits
+                    lead = math.floor(math.log10(abs(val)))
+                    decimals = max(decimals, decimals - 1 - lead)
+                text = f"{val:.{decimals}f}"
         if text == "":
             text = "0"
         self.setText(text)
@@ -805,6 +830,9 @@ class SliderLabel(QLineEdit):
 
     # --------------- private ----------------
 
+    def _is_nonlinear(self) -> bool:
+        return bool(getattr(self._slider, "_scale", Scale.Linear))
+
     def _silent_clear_focus(self) -> None:
         with signals_blocked(self):
             self.clearFocus()
@@ -821,6 +849,9 @@ class SliderLabel(QLineEdit):
             maxtext = str(self.maximum())[:18]
             w = max(0, _fm_width(fm, mintext + fixed_content))
             w = max(w, _fm_width(fm, maxtext + fixed_content))
+            if self._is_nonlinear():  # room for small values, e.g. "-1.23e-05"
+                sample = "-" * (self._min < 0) + f"{1:.{max(self._decimals, 0)}e}"
+                w = max(w, _fm_width(fm, sample + fixed_content))
             if self._mode & EdgeLabelMode.LabelIsRange:
                 w += 8  # it seems as thought suffix() is not enough
         else:
